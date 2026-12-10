@@ -1,1 +1,133 @@
+# -*- mode: ruby -*-
+# vi: set ft=ruby :
 
+require "dotenv"
+Dotenv.load(".env") if File.exist?(".env")
+
+NOMBRE         = ENV.fetch("NOMBRE_ALUMNO", "Miriam")
+RAM_DEFAULT    = ENV.fetch("RAM_DEFAULT", "512").to_i
+RAM_DB_NODE    = ENV.fetch("RAM_DB_NODE", "1024").to_i
+NET_PREFIX     = ENV.fetch("NET_PREFIX", "10.10.20")
+NET_MASK       = ENV.fetch("NET_MASK", "24")
+INTNET_NAME    = ENV.fetch("INTNET_NAME", "red_interna_wp")
+HOST_HTTP_PORT = ENV.fetch("HOST_HTTP_PORT", "8080").to_i
+
+IPS = {
+  balancer: ENV.fetch("IP_BALANCER", "#{NET_PREFIX}.10"),
+  web1:     ENV.fetch("IP_WEB1",     "#{NET_PREFIX}.11"),
+  web2:     ENV.fetch("IP_WEB2",     "#{NET_PREFIX}.12"),
+  nfs:      ENV.fetch("IP_NFS",      "#{NET_PREFIX}.13"),
+  haproxy:  ENV.fetch("IP_HAPROXY",  "#{NET_PREFIX}.20"),
+  db1:      ENV.fetch("IP_DB1",      "#{NET_PREFIX}.21"),
+  db2:      ENV.fetch("IP_DB2",      "#{NET_PREFIX}.22"),
+  db3:      ENV.fetch("IP_DB3",      "#{NET_PREFIX}.23")
+}
+
+HOSTS_BLOCK = <<~HOSTS
+  #{IPS[:balancer]} balanceador#{NOMBRE}
+  #{IPS[:web1]}     serverweb1#{NOMBRE}
+  #{IPS[:web2]}     serverweb2#{NOMBRE}
+  #{IPS[:nfs]}      serverNFS#{NOMBRE}
+  #{IPS[:haproxy]}  proxyBBDD#{NOMBRE}
+  #{IPS[:db1]}      serverdatos#{NOMBRE}
+  #{IPS[:db2]}      serverdatos2#{NOMBRE}
+  #{IPS[:db3]}      serverdatos3#{NOMBRE}
+HOSTS
+
+def configure_intnet(vm_cfg, vb, ip, mask, intnet_name, hosts_block)
+  # Segunda NIC en modo red interna (intnet): aislada de la red del anfitrión
+  vb.customize ["modifyvm", :id, "--nic2", "intnet", "--intnet2", intnet_name, "--nicpromisc2", "allow-all"]
+
+  vm_cfg.vm.provision "shell", inline: <<-SHELL
+    set -euo pipefail
+
+    # Asegurar resolución de nombres interna sin duplicar entradas
+    sed -i '/# --- WP_HA_HOSTS_START ---/,/# --- WP_HA_HOSTS_END ---/d' /etc/hosts
+    {
+      echo "# --- WP_HA_HOSTS_START ---"
+      printf "%s\\n" "#{hosts_block.gsub("\n", "\\n")}"
+      echo "# --- WP_HA_HOSTS_END ---"
+    } >> /etc/hosts
+
+    # Detectar interfaz secundaria (enp0s8 o eth1 según predicción de nombres en Debian 12)
+    IFACE=$(ip -o link show | awk -F': ' '$2 !~ /^(lo|eth0|enp0s3)$/ {print $2; exit}')
+    if [ -n "${IFACE:-}" ]; then
+      cat <<EOF > /etc/network/interfaces.d/99-intnet.cfg
+auto ${IFACE}
+iface ${IFACE} inet static
+    address #{ip}
+    netmask #{mask}
+EOF
+      ifup "${IFACE}" 2>/dev/null || (ip addr flush dev "${IFACE}" && ip addr add "#{ip}/#{mask}" dev "${IFACE}" && ip link set "${IFACE}" up)
+    fi
+  SHELL
+end
+
+Vagrant.configure("2") do |config|
+  config.vm.box = "debian/bookworm64"
+
+  # 1. Capa 1: Balanceador Nginx 
+  config.vm.define "balanceador#{NOMBRE}", autostart: false do |vm|
+    vm.vm.hostname = "balanceador#{NOMBRE}"
+    vm.vm.network "forwarded_port", guest: 80, host: HOST_HTTP_PORT, host_ip: "127.0.0.1"
+    vm.vm.provider "virtualbox" do |vb|
+      vb.name = "balanceador#{NOMBRE}"
+      vb.memory = RAM_DEFAULT
+      configure_intnet(vm, vb, IPS[:balancer], NET_MASK, INTNET_NAME, HOSTS_BLOCK)
+    end
+    vm.vm.provision "shell", path: "scripts/provision_balancer.sh", env: ENV.to_h
+  end
+
+  # 2. Capa 2: Servidores web Nginx (1 y 2)
+  %w[1 2].each do |idx|
+    ip_key = idx == "1" ? :web1 : :web2
+    config.vm.define "serverweb#{idx}#{NOMBRE}", autostart: false do |vm|
+      vm.vm.hostname = "serverweb#{idx}#{NOMBRE}"
+      vm.vm.provider "virtualbox" do |vb|
+        vb.name = "serverweb#{idx}#{NOMBRE}"
+        vb.memory = RAM_DEFAULT
+        configure_intnet(vm, vb, IPS[ip_key], NET_MASK, INTNET_NAME, HOSTS_BLOCK)
+      end
+      vm.vm.provision "shell", path: "scripts/provision_web.sh", env: ENV.to_h
+    end
+  end
+
+  # 3. Capa 2: Servidor NFS + PHP-FPM
+  config.vm.define "serverNFS#{NOMBRE}", autostart: false do |vm|
+    vm.vm.hostname = "serverNFS#{NOMBRE}"
+    vm.vm.provider "virtualbox" do |vb|
+      vb.name = "serverNFS#{NOMBRE}"
+      vb.memory = RAM_DEFAULT
+      configure_intnet(vm, vb, IPS[:nfs], NET_MASK, INTNET_NAME, HOSTS_BLOCK)
+    end
+    vm.vm.provision "shell", path: "scripts/provision_nfs_php.sh", env: ENV.to_h
+  end
+
+  # 4. Capa 3: Balanceador HAProxy para BBDD
+  config.vm.define "proxyBBDD#{NOMBRE}", autostart: false do |vm|
+    vm.vm.hostname = "proxyBBDD#{NOMBRE}"
+    vm.vm.provider "virtualbox" do |vb|
+      vb.name = "proxyBBDD#{NOMBRE}"
+      vb.memory = RAM_DEFAULT
+      configure_intnet(vm, vb, IPS[:haproxy], NET_MASK, INTNET_NAME, HOSTS_BLOCK)
+    end
+    vm.vm.provision "shell", path: "scripts/provision_haproxy.sh", env: ENV.to_h
+  end
+
+  # 5. Capa 4: Clúster MariaDB Galera (3 nodos)
+  [
+    ["serverdatos#{NOMBRE}",  IPS[:db1], "bootstrap"],
+    ["serverdatos2#{NOMBRE}", IPS[:db2], "join"],
+    ["serverdatos3#{NOMBRE}", IPS[:db3], "join"]
+  ].each do |vm_name, node_ip, role|
+    config.vm.define vm_name, autostart: false do |vm|
+      vm.vm.hostname = vm_name
+      vm.vm.provider "virtualbox" do |vb|
+        vb.name = vm_name
+        vb.memory = RAM_DB_NODE
+        configure_intnet(vm, vb, node_ip, NET_MASK, INTNET_NAME, HOSTS_BLOCK)
+      end
+      vm.vm.provision "shell", path: "scripts/provision_db.sh", env: ENV.to_h.merge("DB_NODE_ROLE" => role, "DB_NODE_IP" => node_ip, "DB_NODE_NAME" => vm_name)
+    end
+  end
+end
