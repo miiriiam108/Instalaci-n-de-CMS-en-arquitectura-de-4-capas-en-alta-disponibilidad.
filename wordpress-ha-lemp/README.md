@@ -82,3 +82,82 @@ SHOW STATUS LIKE 'wsrep_ready';
 - wsrep_local_state_comment (Synced): muestra que el nodo está sincronizado con el resto y al día en la replicación.
 
 - wsrep_ready (ON): certifica que el motor está listo para atender consultas SQL.
+
+### Cómo volver a arrancar el clúster Galera después de apagar todas las máquinas
+
+Cuando se apagan todas las máquinas virtuales del entorno (por ejemplo, con `vagrant halt` o al apagar el equipo anfitrión), **no se debe arrancar MariaDB a la vez en todos los nodos** ni confiar en que `vagrant up` sin argumentos inicie las máquinas si están configuradas con `autostart: false`. Además, si la interfaz de red interna (`eth1`, red `10.10.20.x`) no sube automáticamente tras el reinicio, Galera no podrá comunicar sus nodos por el puerto `4567` y los nodos secundarios fallarán por *timeout*.
+
+El procedimiento completo y ordenado para volver a poner en marcha el clúster **MariaDB Galera** y el resto del stack es el siguiente:
+
+#### 1. Levantar los nodos de base de datos y el proxy de base de datos
+Como las máquinas tienen `autostart: false` en el `Vagrantfile`, se indican explícitamente los nombres de las VMs. Se levantan primero los tres nodos del clúster Galera (`serverdatosMiriam`, `serverdatos2Miriam`, `serverdatos3Miriam`) y `proxyBBDDMiriam`:
+
+```sql
+vagrant up serverdatosMiriam serverdatos2Miriam serverdatos3Miriam proxyBBDDMiriam
+
+```
+![Texto alternativo descriptivo](img/01-vagrant-up-bd-y-proxy.png)
+
+
+#### 2. Asegurar la interfaz de red interna () en los tres nodos de base de datoseth1
+Tras reiniciar las VMs, se comprueba que  esté  y tenga asignada su IP en la red. Si aparece sin IP, se activa y se le asigna su dirección IP antes de iniciar Galera.
+
+```sql
+vagrant ssh serverdatosMiriam -c "sudo ip link set eth1 up && sudo ip addr add 10.10.20.21/24 dev eth1 2>/dev/null || true && ip -br addr"
+vagrant ssh serverdatos2Miriam -c "sudo ip link set eth1 up && sudo ip addr add 10.10.20.22/24 dev eth1 2>/dev/null || true && ip -br addr"
+vagrant ssh serverdatos3Miriam -c "sudo ip link set eth1 up && sudo ip addr add 10.10.20.23/24 dev eth1 2>/dev/null || true && ip -br addr"
+```
+IMAGEN
+
+#### 3. Revisar  y elegir el nodo de bootstrap/var/lib/mysql/grastate.dat
+Se inspecciona  en los tres nodos para ver cuál tiene
+
+```sql
+vagrant ssh serverdatosMiriam -c "sudo cat /var/lib/mysql/grastate.dat"
+vagrant ssh serverdatos2Miriam -c "sudo cat /var/lib/mysql/grastate.dat"
+vagrant ssh serverdatos3Miriam -c "sudo cat /var/lib/mysql/grastate.dat"
+```
+
+
+- serverdatosMiriam:  (es el nodo que está marcado para arrancar primero y hacer safe_to_bootstrap: 1galera_new_cluster).
+
+- serverdatos2Miriam:  (debe arrancarse después con  para unirse al clúster)safe_to_bootstrap: 0systemctl start mariadb.
+
+- serverdatos3Miriam:  (también se une después con safe_to_bootstrap: 0systemctl start mariadb).
+
+IMAGEN
+
+#### 4. Inicializar el clúster en el nodo bootstrap (galera_new_cluster)
+Únicamente en el nodo elegido para iniciar el clúster () se ejecuta  para crear un nuevo componente primario
+
+ ```sql
+vagrant ssh serverdatosMiriam -c "sudo galera_new_cluster"
+```
+
+IMAGEN
+
+#### 5. Arrancar MariaDB en los otros dos nodos y verificar la sincronización
+Una vez levantado el nodo bootstrap, se inicia el servicio  de forma normal en  y  para que se unan al clúster
+
+```sql
+vagrant ssh serverdatos2Miriam -c "sudo systemctl start mariadb"
+vagrant ssh serverdatos3Miriam -c "sudo systemctl start mariadb"
+```
+
+IMAGEN
+
+A continuación se comprueba el estado  en el clúster
+
+```sql
+vagrant ssh serverdatosMiriam -c "sudo mariadb -e \"SHOW STATUS LIKE 'wsrep_cluster_size'; SHOW STATUS LIKE 'wsrep_cluster_status'; SHOW STATUS LIKE 'wsrep_ready';\""
+```
+
+IMAGEN
+
+#### 6. Levantar el resto de máquinas del stack y comprobar el servicio
+inalmente se arrancan las máquinas restantes y se verifica el estado general
+
+```sql
+vagrant up serverNFSMiriam serverweb1Miriam serverweb2Miriam balanceadorMiriam
+vagrant status
+```
