@@ -96,8 +96,7 @@ Como las máquinas tienen `autostart: false` en el `Vagrantfile`, se indican exp
 vagrant up serverdatosMiriam serverdatos2Miriam serverdatos3Miriam proxyBBDDMiriam
 
 ```
-![Texto alternativo descriptivo](img/01-vagrant-up-bd-y-proxy.png)
-
+![Arranque de nodos de base de datos y proxyBBDDMiriam](img/01-vagrant-up-bd-y-proxy.png)
 
 #### 2. Asegurar la interfaz de red interna () en los tres nodos de base de datoseth1
 Tras reiniciar las VMs, se comprueba que  esté  y tenga asignada su IP en la red. Si aparece sin IP, se activa y se le asigna su dirección IP antes de iniciar Galera.
@@ -107,7 +106,7 @@ vagrant ssh serverdatosMiriam -c "sudo ip link set eth1 up && sudo ip addr add 1
 vagrant ssh serverdatos2Miriam -c "sudo ip link set eth1 up && sudo ip addr add 10.10.20.22/24 dev eth1 2>/dev/null || true && ip -br addr"
 vagrant ssh serverdatos3Miriam -c "sudo ip link set eth1 up && sudo ip addr add 10.10.20.23/24 dev eth1 2>/dev/null || true && ip -br addr"
 ```
-IMAGEN
+![Interfaz eth1 levantada con sus IPs en los tres nodos Galera](img/02-red-eth1-nodos-galera.png)
 
 #### 3. Revisar  y elegir el nodo de bootstrap/var/lib/mysql/grastate.dat
 Se inspecciona  en los tres nodos para ver cuál tiene
@@ -118,14 +117,14 @@ vagrant ssh serverdatos2Miriam -c "sudo cat /var/lib/mysql/grastate.dat"
 vagrant ssh serverdatos3Miriam -c "sudo cat /var/lib/mysql/grastate.dat"
 ```
 
-
 - serverdatosMiriam:  (es el nodo que está marcado para arrancar primero y hacer safe_to_bootstrap: 1galera_new_cluster).
 
 - serverdatos2Miriam:  (debe arrancarse después con  para unirse al clúster)safe_to_bootstrap: 0systemctl start mariadb.
 
 - serverdatos3Miriam:  (también se une después con safe_to_bootstrap: 0systemctl start mariadb).
 
-IMAGEN
+![Estado de grastate.dat en los tres nodos de base de datos](img/03-grastate-bootstrap-nodo1.png)
+
 
 #### 4. Inicializar el clúster en el nodo bootstrap (galera_new_cluster)
 Únicamente en el nodo elegido para iniciar el clúster () se ejecuta  para crear un nuevo componente primario
@@ -134,7 +133,7 @@ IMAGEN
 vagrant ssh serverdatosMiriam -c "sudo galera_new_cluster"
 ```
 
-IMAGEN
+![Bootstrap inicial del clúster en serverdatosMiriam](img/04-galera-new-cluster-nodo1.png)
 
 #### 5. Arrancar MariaDB en los otros dos nodos y verificar la sincronización
 Una vez levantado el nodo bootstrap, se inicia el servicio  de forma normal en  y  para que se unan al clúster
@@ -144,15 +143,14 @@ vagrant ssh serverdatos2Miriam -c "sudo systemctl start mariadb"
 vagrant ssh serverdatos3Miriam -c "sudo systemctl start mariadb"
 ```
 
-IMAGEN
+![Arranque de MariaDB en serverdatos2Miriam y serverdatos3Miriam](img/05-start-mariadb-nodos-2-y-3.png)
 
 A continuación se comprueba el estado  en el clúster
 
 ```sql
 vagrant ssh serverdatosMiriam -c "sudo mariadb -e \"SHOW STATUS LIKE 'wsrep_cluster_size'; SHOW STATUS LIKE 'wsrep_cluster_status'; SHOW STATUS LIKE 'wsrep_ready';\""
 ```
-
-IMAGEN
+![Clúster Galera sincronizado con 3 nodos en Primary](img/06-wsrep-cluster-size-3-primary.png)
 
 #### 6. Levantar el resto de máquinas del stack y comprobar el servicio
 inalmente se arrancan las máquinas restantes y se verifica el estado general
@@ -161,3 +159,7 @@ inalmente se arrancan las máquinas restantes y se verifica el estado general
 vagrant up serverNFSMiriam serverweb1Miriam serverweb2Miriam balanceadorMiriam
 vagrant status
 ```
+
+![Arranque del resto de máquinas de la infraestructura](img/07-vagrant-up-resto-infraestructura.png)
+
+![Todas las máquinas virtuales en estado running](img/08-vagrant-status-todas-running.png)
