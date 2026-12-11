@@ -1,1 +1,62 @@
-# Despliegue de WordPress en Alta Disponibilidad (4 capas - LEMP)
+# Instalaci-n-de-CMS-en-arquitectura-de-4-capas-en-alta-disponibilidad.
+
+## Introducción
+
+Este proyecto consiste en desplegar el sistema de gestión de contenidos WordPress sobre una arquitectura en alta disponibilidad (HA) de 4 capas basada en la pila LEMP (Linux, Nginx, MariaDB y PHP-FPM). Todo el entorno se despliega de forma automatizada en local mediante Vagrant y VirtualBox.
+
+El objetivo principal es garantizar la continuidad del servicio web y la integridad de los datos ante fallos de nodos individuales:
+
+- **Balanceo y exposición controlada**: solo la máquina balanceadora expone un puerto hacia el equipo anfitrión (`127.0.0.1:8080` mapeado al puerto `80` del balanceador). Las capas internas permanecen aisladas en la red interna `10.10.20.0/24` sin acceso directo desde el anfitrión.
+- **Almacenamiento compartido y procesamiento PHP centralizado**: los archivos de WordPress residen en el servidor NFS y se montan en ambos servidores web, que delegan la ejecución de PHP al motor PHP-FPM mediante un socket TCP.
+- **Base de datos replicada y balanceada**: la base de datos de WordPress se almacena en un clúster MariaDB Galera de tres nodos sincronizados y se consulta exclusivamente a través de HAProxy, que reparte las conexiones y retira automáticamente los nodos que dejen de responder.
+
+### Esquema de la infraestructura
+
+```text
+[Equipo anfitrión: [http://127.0.0.1:8080](http://127.0.0.1:8080)] -> (puerto 8080 a 80) -> [Capa 1: balanceadorMiriam (10.10.20.10)]
+
+[balanceadorMiriam (10.10.20.10)] -> [Capa 2: serverweb1Miriam (10.10.20.11)]
+[balanceadorMiriam (10.10.20.10)] -> [Capa 2: serverweb2Miriam (10.10.20.12)]
+
+[serverweb1Miriam / serverweb2Miriam] -> (NFS /var/www/html y PHP-FPM TCP) -> [Capa 2: serverNFSMiriam (10.10.20.13)]
+[serverweb1Miriam / serverweb2Miriam] -> (BD puerto 3306) -> [Capa 3: proxyBBDDMiriam (10.10.20.20)]
+
+[proxyBBDDMiriam (10.10.20.20)] -> [Capa 4: serverdatosMiriam (10.10.20.21)]
+[proxyBBDDMiriam (10.10.20.20)] -> [Capa 4: serverdatos2Miriam (10.10.20.22)]
+[proxyBBDDMiriam (10.10.20.20)] -> [Capa 4: serverdatos3Miriam (10.10.20.23)]
+```
+
+### Direccionamiento IP y recursos utilizados
+
+- **Capa 1 — `balanceadorMiriam`** -> IP `10.10.20.10` | RAM: 512 MB -> Balanceador HTTP con Nginx (puerto `80` mapeado al `8080` del anfitrión).
+- **Capa 2 — `serverweb1Miriam`** -> IP `10.10.20.11` | RAM: 512 MB -> Servidor web Nginx que monta la carpeta por NFS y envía PHP a `serverNFSMiriam`.
+- **Capa 2 — `serverweb2Miriam`** -> IP `10.10.20.12` | RAM: 512 MB -> Servidor web Nginx que monta la carpeta por NFS y envía PHP a `serverNFSMiriam`.
+- **Capa 2 — `serverNFSMiriam`** -> IP `10.10.20.13` | RAM: 512 MB -> Servidor NFS (exportación con `root_squash`) y motor PHP-FPM escuchando por TCP.
+- **Capa 3 — `proxyBBDDMiriam`** -> IP `10.10.20.20` | RAM: 512 MB -> Balanceador HAProxy para MariaDB (`3306`) con comprobación del estado de los nodos.
+- **Capa 4 — `serverdatosMiriam`** -> IP `10.10.20.21` | RAM: 1024 MB (ajustable a 768 MB) -> Nodo 1 del clúster MariaDB Galera, escuchando solo en la red interna.
+- **Capa 4 — `serverdatos2Miriam`** -> IP `10.10.20.22` | RAM: 1024 MB (ajustable a 768 MB) -> Nodo 2 del clúster MariaDB Galera, escuchando solo en la red interna.
+- **Capa 4 — `serverdatos3Miriam`** -> IP `10.10.20.23` | RAM: 1024 MB (ajustable a 768 MB) -> Nodo 3 del clúster MariaDB Galera, escuchando solo en la red interna.
+
+### Entorno, variables de configuración y definición en Vagrant
+
+El despliegue se define mediante `Vagrantfile`, variables de entorno en `.env` (con plantilla en `.env.example`) y scripts de aprovisionamiento en `scripts/`. Esto permite levantar las 8 máquinas virtuales en la subred privada `10.10.20.0/24` y exponer el acceso web en `127.0.0.1:8080` sin repetir valores fijos en cada bloque.
+
+#### Comandos de inspección ejecutados
+
+```cmd
+dir /b
+type .env.example
+findstr /n /C:"config.vm.define" /C:"forwarded_port" /C:"memory" Vagrantfile
+```
+
+#### Estructura de archivos y variables (`.env.example`)
+
+Se centralizan en `.env.example` el sufijo de nombre (`Miriam`), la memoria de los nodos, la subred `10.10.20.0/24`, las IPs de cada máquina, el puerto `8080` hacia el anfitrión y los parámetros de MariaDB Galera (`wordpress`, `wpuser`, `galera_wp_cluster`). Separar `.env` (excluido por `.gitignore`) de `.env.example` evita subir contraseñas reales al repositorio.
+
+![Estructura de archivos y variables en .env.example](img/vagrant-env.png)
+
+![Definición de máquinas, memoria y forwarded_port en Vagrantfile](img/vagrant-file.png)
+
+#### Definición de máquinas en `Vagrantfile`
+
+Con `findstr` se comprueba cómo el `Vagrantfile` crea `balanceadorMiriam`, los nodos `serverweb`, `serverNFS`, `proxyBBDD` y los nodos de base de datos, asignando su memoria y mapeando el puerto `80` del balanceador a `127.0.0.1:8080`.
