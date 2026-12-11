@@ -53,7 +53,9 @@ findstr /n /C:"config.vm.define" /C:"forwarded_port" /C:"memory" Vagrantfile
 
 Se centralizan en `.env.example` el sufijo de nombre (`Miriam`), la memoria de los nodos, la subred `10.10.20.0/24`, las IPs de cada máquina, el puerto `8080` hacia el anfitrión y los parámetros de MariaDB Galera (`wordpress`, `wpuser`, `galera_wp_cluster`). Separar `.env` (excluido por `.gitignore`) de `.env.example` evita subir contraseñas reales al repositorio.
 
-![Estructura de archivos y variables en .env.example](img/Captura%20de%20pantalla%202026-12-11%20125411.png)
+![Estructura de archivos y variables en .env.example](img/vagrant-env.png)
+
+![Definición de máquinas, memoria y forwarded_port en Vagrantfile](img/vagrant-file.png)
 
 #### Definición de máquinas en `Vagrantfile`
 
