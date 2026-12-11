@@ -60,3 +60,25 @@ Se centralizan en `.env.example` el sufijo de nombre (`Miriam`), la memoria de l
 #### Definición de máquinas en `Vagrantfile`
 
 Con `findstr` se comprueba cómo el `Vagrantfile` crea `balanceadorMiriam`, los nodos `serverweb`, `serverNFS`, `proxyBBDD` y los nodos de base de datos, asignando su memoria y mapeando el puerto `80` del balanceador a `127.0.0.1:8080`.
+
+### Clúster MariaDB Galera (Capa 4)
+
+Se comprueba desde `serverdatosMiriam` que el clúster Galera está operativo, con los tres nodos integrados, quórum activo y sincronización completa para aceptar tráfico de lectura y escritura.
+
+#### Comandos ejecutados
+
+```sql
+SHOW STATUS LIKE 'wsrep_cluster_size';
+SHOW STATUS LIKE 'wsrep_cluster_status';
+SHOW STATUS LIKE 'wsrep_local_state_comment';
+SHOW STATUS LIKE 'wsrep_ready';
+```
+![Estado del clúster MariaDB Galera](img/galera-estado.png)
+
+- wsrep_cluster_size (3): confirma que los tres nodos del clúster (serverdatosMiriam, serverdatos2Miriam y serverdatos3Miriam) están conectados y participando.
+
+- wsrep_cluster_status (Primary): indica que el clúster mantiene quórum válido y funciona como componente primario sin partición.
+
+- wsrep_local_state_comment (Synced): muestra que el nodo está sincronizado con el resto y al día en la replicación.
+
+- wsrep_ready (ON): certifica que el motor está listo para atender consultas SQL.
