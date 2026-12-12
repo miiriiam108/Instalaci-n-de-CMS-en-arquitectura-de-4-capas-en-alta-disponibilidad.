@@ -163,3 +163,9 @@ vagrant status
 ![Arranque del resto de máquinas de la infraestructura](img/07-vagrant-up-resto-infraestructura.png)
 
 ![Todas las máquinas virtuales en estado running](img/08-vagrant-status-todas-running.png)
+
+## Demostración en vídeo (Screencast)
+
+Puedes ver la demostración completa de la verificación del entorno aquí:
+
+[Ver screencast: 4 capas en alta disponibilidad](img/screencast%204%20capas%20en%20alta%20disponibilidad.mp4)
