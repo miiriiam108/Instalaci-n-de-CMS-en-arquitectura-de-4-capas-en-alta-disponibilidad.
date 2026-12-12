@@ -1,5 +1,16 @@
 # Instalaci-n-de-CMS-en-arquitectura-de-4-capas-en-alta-disponibilidad.
 
+## Índice
+
+- [Introducción](#introducción)
+  - [Esquema de la infraestructura](#esquema-de-la-infraestructura)
+  - [Direccionamiento IP y recursos utilizados](#direccionamiento-ip-y-recursos-utilizados)
+  - [Entorno, variables de configuración y definición en Vagrant](#entorno-variables-de-configuración-y-definición-en-vagrant)
+- [Clúster MariaDB Galera (Capa 4)](#clúster-mariadb-galera-capa-4)
+- [Cómo volver a arrancar el clúster Galera después de apagar todas las máquinas](#cómo-volver-a-arrancar-el-clúster-galera-después-de-apagar-todas-las-máquinas)
+- [Screencast](#screencast)
+
+
 ## Introducción
 
 Este proyecto consiste en desplegar el sistema de gestión de contenidos WordPress sobre una arquitectura en alta disponibilidad (HA) de 4 capas basada en la pila LEMP (Linux, Nginx, MariaDB y PHP-FPM). Todo el entorno se despliega de forma automatizada en local mediante Vagrant y VirtualBox.
@@ -13,7 +24,7 @@ El objetivo principal es garantizar la continuidad del servicio web y la integri
 ### Esquema de la infraestructura
 
 ```text
-[Equipo anfitrión: [http://127.0.0.1:8080](http://127.0.0.1:8080)] -> (puerto 8080 a 80) -> [Capa 1: balanceadorMiriam (10.10.20.10)]
+[Equipo anfitrión: http://127.0.0.1:8080] ->[Capa 1: balanceadorMiriam (10.10.20.10)]
 
 [balanceadorMiriam (10.10.20.10)] -> [Capa 2: serverweb1Miriam (10.10.20.11)]
 [balanceadorMiriam (10.10.20.10)] -> [Capa 2: serverweb2Miriam (10.10.20.12)]
@@ -98,8 +109,8 @@ vagrant up serverdatosMiriam serverdatos2Miriam serverdatos3Miriam proxyBBDDMiri
 ```
 ![Arranque de nodos de base de datos y proxyBBDDMiriam](img/01-vagrant-up-bd-y-proxy.png)
 
-#### 2. Asegurar la interfaz de red interna () en los tres nodos de base de datoseth1
-Tras reiniciar las VMs, se comprueba que  esté  y tenga asignada su IP en la red. Si aparece sin IP, se activa y se le asigna su dirección IP antes de iniciar Galera.
+#### 2. Interfaz de red interna (eth1) en los tres nodos de base de datos
+Tras reiniciar las VMs, comprueba que eth1 esté activa y tenga asignada su IP en la red 10.10.20.0/24. Si aparece sin IP, se activa y se le asigna su dirección IP antes de iniciar Galera.
 
 ```sql
 vagrant ssh serverdatosMiriam -c "sudo ip link set eth1 up && sudo ip addr add 10.10.20.21/24 dev eth1 2>/dev/null || true && ip -br addr"
@@ -108,8 +119,8 @@ vagrant ssh serverdatos3Miriam -c "sudo ip link set eth1 up && sudo ip addr add 
 ```
 ![Interfaz eth1 levantada con sus IPs en los tres nodos Galera](img/02-red-eth1-nodos-galera.png)
 
-#### 3. Revisar  y elegir el nodo de bootstrap/var/lib/mysql/grastate.dat
-Se inspecciona  en los tres nodos para ver cuál tiene
+#### 3. Revisar /var/lib/mysql/grastate.dat y elegir el nodo de bootstrap
+Se inspecciona /var/lib/mysql/grastate.dat en los tres nodos para ver cuál tiene safe_to_bootstrap: 1:
 
 ```sql
 vagrant ssh serverdatosMiriam -c "sudo cat /var/lib/mysql/grastate.dat"
@@ -117,17 +128,17 @@ vagrant ssh serverdatos2Miriam -c "sudo cat /var/lib/mysql/grastate.dat"
 vagrant ssh serverdatos3Miriam -c "sudo cat /var/lib/mysql/grastate.dat"
 ```
 
-- serverdatosMiriam:  (es el nodo que está marcado para arrancar primero y hacer safe_to_bootstrap: 1galera_new_cluster).
+- serverdatosMiriam: safe_to_bootstrap: 1 (arranca primero con galera_new_cluster)
 
-- serverdatos2Miriam:  (debe arrancarse después con  para unirse al clúster)safe_to_bootstrap: 0systemctl start mariadb.
+- serverdatos2Miriam: safe_to_bootstrap: 0 (arranca después con systemctl start mariadb)
 
-- serverdatos3Miriam:  (también se une después con safe_to_bootstrap: 0systemctl start mariadb).
+- serverdatos3Miriam: safe_to_bootstrap: 0 (arranca después con systemctl start mariadb).
 
 ![Estado de grastate.dat en los tres nodos de base de datos](img/03-grastate-bootstrap-nodo1.png)
 
 
 #### 4. Inicializar el clúster en el nodo bootstrap (galera_new_cluster)
-Únicamente en el nodo elegido para iniciar el clúster () se ejecuta  para crear un nuevo componente primario
+Únicamente en el nodo elegido para iniciar el clúster (serverdatosMiriam) se ejecuta galera_new_cluster para crear un nuevo componente primario:
 
  ```sql
 vagrant ssh serverdatosMiriam -c "sudo galera_new_cluster"
@@ -136,7 +147,7 @@ vagrant ssh serverdatosMiriam -c "sudo galera_new_cluster"
 ![Bootstrap inicial del clúster en serverdatosMiriam](img/04-galera-new-cluster-nodo1.png)
 
 #### 5. Arrancar MariaDB en los otros dos nodos y verificar la sincronización
-Una vez levantado el nodo bootstrap, se inicia el servicio  de forma normal en  y  para que se unan al clúster
+Una vez levantado el nodo bootstrap, se inicia el servicio mariadb de forma normal en serverdatos2Miriam y serverdatos3Miriam para que se unan al clúster:
 
 ```sql
 vagrant ssh serverdatos2Miriam -c "sudo systemctl start mariadb"
@@ -145,7 +156,7 @@ vagrant ssh serverdatos3Miriam -c "sudo systemctl start mariadb"
 
 ![Arranque de MariaDB en serverdatos2Miriam y serverdatos3Miriam](img/05-start-mariadb-nodos-2-y-3.png)
 
-A continuación se comprueba el estado  en el clúster
+A continuación se comprueba el estado wsrep en el clúster:
 
 ```sql
 vagrant ssh serverdatosMiriam -c "sudo mariadb -e \"SHOW STATUS LIKE 'wsrep_cluster_size'; SHOW STATUS LIKE 'wsrep_cluster_status'; SHOW STATUS LIKE 'wsrep_ready';\""
@@ -153,7 +164,7 @@ vagrant ssh serverdatosMiriam -c "sudo mariadb -e \"SHOW STATUS LIKE 'wsrep_clus
 ![Clúster Galera sincronizado con 3 nodos en Primary](img/06-wsrep-cluster-size-3-primary.png)
 
 #### 6. Levantar el resto de máquinas del stack y comprobar el servicio
-inalmente se arrancan las máquinas restantes y se verifica el estado general
+Finalmente se arrancan las máquinas restantes y se verifica el estado general
 
 ```sql
 vagrant up serverNFSMiriam serverweb1Miriam serverweb2Miriam balanceadorMiriam
@@ -164,8 +175,6 @@ vagrant status
 
 ![Todas las máquinas virtuales en estado running](img/08-vagrant-status-todas-running.png)
 
-## Demostración en vídeo (Screencast)
-
-Puedes ver la demostración completa de la verificación del entorno aquí:
+## Screencast
 
 [Ver screencast: 4 capas en alta disponibilidad](img/screencast%204%20capas%20en%20alta%20disponibilidad.mp4)
